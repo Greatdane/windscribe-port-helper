@@ -1,4 +1,4 @@
-// Command windscribe-ephemeral-port-torrent keeps a forwarded Windscribe port
+// Command windscribe-port-helper keeps a forwarded Windscribe port
 // configured as a torrent client's listen port, renewing it on expiration.
 package main
 

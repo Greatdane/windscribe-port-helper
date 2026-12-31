@@ -8,10 +8,10 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/windscribe-ephemeral-port-torrent .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/windscribe-port-helper .
 
 FROM gcr.io/distroless/static-debian13:nonroot
 
-COPY --from=build /out/windscribe-ephemeral-port-torrent /windscribe-ephemeral-port-torrent
+COPY --from=build /out/windscribe-port-helper /windscribe-port-helper
 
-ENTRYPOINT [ "/windscribe-ephemeral-port-torrent" ]
+ENTRYPOINT [ "/windscribe-port-helper" ]

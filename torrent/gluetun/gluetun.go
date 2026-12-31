@@ -76,7 +76,7 @@ func (c *Client) GetPort() (int, error) {
 // forwarded ports with just port.
 func (c *Client) SetPort(port int) error {
 	if c.restart.Enabled && c.restart.port != port {
-		log.Printf("Restarting gluetun VPN to apply port %d", port)
+		log.Printf("Reconnecting the VPN for port %d", port)
 		if err := c.restartVPN(context.Background()); err != nil {
 			return fmt.Errorf("restart vpn: %v", err)
 		}
@@ -110,7 +110,7 @@ func (c *Client) restartVPN(ctx context.Context) error {
 		if startErr = c.setVPNStatus(ctx, "running"); startErr == nil {
 			break
 		}
-		log.Printf("Failed to start gluetun VPN: %v", startErr)
+		log.Printf("ERROR: could not start the VPN again: %v", startErr)
 	}
 	return errors.Join(stopErr, startErr)
 }

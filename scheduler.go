@@ -1,12 +1,18 @@
 package main
 
 import (
+	"errors"
 	"log"
+	"strconv"
 	"time"
 
 	"windscribe-ephemeral-port-torrent/config"
 	"windscribe-ephemeral-port-torrent/portforward"
+	"windscribe-ephemeral-port-torrent/windscribe"
 )
+
+// logTime is used for times in log messages.
+const logTime = "Mon 2 Jan 15:04 MST"
 
 // scheduler decides when to talk to the port provider and when to only verify
 // that the torrent clients still use the forwarded port. The two are separate
@@ -31,11 +37,10 @@ func newScheduler(cfg *config.Config, provider portforward.PortProvider, clients
 func (s *scheduler) step(now time.Time) time.Time {
 	updated := false
 	if !now.Before(s.nextUpdate) {
-		s.updateProvider(now)
-		updated = true
+		updated = s.updateProvider(now)
 	}
 
-	ok := s.syncClients(updated)
+	ok := s.syncClients()
 
 	next := s.nextUpdate
 	if s.cfg.CheckInterval > 0 {
@@ -44,31 +49,33 @@ func (s *scheduler) step(now time.Time) time.Time {
 	if !ok {
 		next = earliest(next, now.Add(s.cfg.TorrentRetryDelay))
 	}
-	if updated || !ok {
-		log.Printf("Next check at %s, next windscribe update at %s",
-			next.Format(time.RFC3339), s.nextUpdate.Format(time.RFC3339))
+	if !ok {
+		log.Printf("Trying again at %s", next.Format(logTime))
+	} else if updated {
+		log.Printf("OK: port %d is set everywhere, next renewal %s", s.port.Port, s.nextUpdate.Format(logTime))
 	}
 	return next
 }
 
-func (s *scheduler) updateProvider(now time.Time) {
+// updateProvider reports whether the provider confirmed a port.
+func (s *scheduler) updateProvider(now time.Time) bool {
 	update := s.provider.UpdatePort
 	if s.renew {
-		log.Printf("Renewing windscribe port before it expires")
+		log.Printf("Renewing the Windscribe port")
 		update = s.provider.RenewPort
 	}
 
 	port, err := update()
 	if err == nil && !s.renew && !port.Expires.After(now) {
-		log.Printf("Windscribe still lists an expired port, replacing it")
+		log.Printf("The Windscribe port has expired, replacing it")
 		port, err = s.provider.RenewPort()
 	}
 	if err != nil {
 		// renew stays set so that the retry finishes the renewal.
-		log.Printf("Windscribe update failed: %v", err)
 		s.nextUpdate = now.Add(s.cfg.WindscribeRetryDelay)
 		s.port, _ = s.provider.GetPort()
-		return
+		s.logProviderError(now, err)
+		return false
 	}
 
 	s.port = &port
@@ -77,52 +84,65 @@ func (s *scheduler) updateProvider(now time.Time) {
 		// The reported expiry has passed although the port still exists.
 		s.nextUpdate = now.Add(s.cfg.WindscribeRetryDelay)
 	}
+	return true
+}
+
+// logProviderError says what is wrong, what to do and how urgent it is.
+func (s *scheduler) logProviderError(now time.Time, err error) {
+	if errors.Is(err, windscribe.ErrInvalidToken) {
+		log.Print("ERROR: Windscribe rejected the token. Sign in to the Windscribe desktop app, put its new authHash in WINDSCRIBE_AUTH_HASH and restart this container")
+	} else {
+		log.Printf("ERROR: could not update the Windscribe port: %v", err)
+	}
+
+	state := "no port is known to work until then"
+	if s.port != nil && s.port.Expires.After(now) {
+		state = "port " + strconv.Itoa(s.port.Port) + " works until " + s.port.Expires.In(now.Location()).Format(logTime)
+	}
+	log.Printf("Trying Windscribe again at %s, %s", s.nextUpdate.Format(logTime), state)
 }
 
 // syncClients makes every client use the current port and reports whether all
-// of them do. Matching ports are only logged when verbose is set.
-func (s *scheduler) syncClients(verbose bool) bool {
+// of them do. Nothing is logged for clients that already do.
+func (s *scheduler) syncClients() bool {
 	if s.port == nil {
-		if verbose {
-			log.Printf("Windscribe port is unknown, leaving the clients unchanged")
-		}
 		return true
 	}
 
 	ok := true
 	for _, client := range s.clients {
-		if !syncClient(client, s.port.Port, verbose) {
+		if !syncClient(client, s.port.Port) {
 			ok = false
 		}
 	}
 	return ok
 }
 
-func syncClient(client portforward.TorrentClient, port int, verbose bool) bool {
+func syncClient(client portforward.TorrentClient, port int) bool {
 	name := client.Name()
 
 	current, err := client.GetPort()
 	if err != nil {
-		log.Printf("%s update failed: %v", name, err)
+		log.Printf("ERROR: could not read the port from %s: %v", name, err)
 		return false
 	}
 	if current == port {
-		if verbose {
-			log.Printf("%s port (%d) already matches windscribe port", name, current)
-		}
 		return true
 	}
 
-	log.Printf("%s port (%d) does not match windscribe port (%d)", name, current, port)
+	was := strconv.Itoa(current)
+	if current == 0 {
+		was = "not set"
+	}
 	if err := client.SetPort(port); err != nil {
-		log.Printf("%s update failed: %v", name, err)
+		log.Printf("ERROR: could not set port %d in %s: %v", port, name, err)
 		return false
 	}
 	if current, err = client.GetPort(); err != nil || current != port {
-		log.Printf("Unable to set %s port! Current %s port: %d", name, name, current)
+		log.Printf("ERROR: %s did not accept port %d, it reports %d (%v)", name, port, current, err)
 		return false
 	}
-	log.Printf("%s port updated", name)
+	log.Printf("Set port %d in %s (was %s)", port, name, was)
 	return true
 }
 

@@ -1,6 +1,7 @@
 package windscribe
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,5 +38,19 @@ func TestRenewPort(t *testing.T) {
 	p, err := c.RenewPort()
 	if err != nil || p.Port != 2000 || p.Expires.Unix() != 100+expiryExtension {
 		t.Fatalf("port %+v, err %v", p, err)
+	}
+}
+
+func TestInvalidTokenIsRecognised(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"errorCode":701,"errorMessage":"Session is invalid","logStatus":null}`)
+	}))
+	defer srv.Close()
+	c := New("secret-token")
+	c.url = srv.URL
+
+	if _, err := c.UpdatePort(); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("err %v", err)
 	}
 }

@@ -4,3 +4,4 @@
 .github
 Dockerfile
 windscribe-ephemeral-port-torrent
+windscribe-port-helper

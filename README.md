@@ -1,140 +1,203 @@
-# windscribe-ephemeral-port-torrent
+# windscribe-port-helper
 
-Automatically create ephemeral ports in Windscribe and update your torrent client to use the new port
+Keeps your Windscribe forwarded port working, without you having to touch it.
 
-This is a fork of [dumbasPL/windscribe-ephemeral-port-torrent](https://github.com/dumbasPL/windscribe-ephemeral-port-torrent). It adds:
+Torrent clients need an open port so that others can connect to you. Windscribe's free (ephemeral) ports expire after 7 days, and [Gluetun](https://github.com/passteque/gluetun) cannot renew them. Without a helper you have to request a new port every week and enter it in both Gluetun and your torrent client.
 
-- A regular check that sets the port again if gluetun lost it, for example because the VPN reconnected (`CHECK_INTERVAL`)
-- Renewing the port at a time of day you choose, before it expires (`RENEW_AT`)
-- Restarting the VPN only for a new port, and always trying to start it again
-- An image that does not run as root
+This small container does it for you:
 
-> [!CAUTION]
-> v3 has not been well tested yet, use at your own risk. Feedback welcome.
+- Requests a new port from Windscribe before the old one expires, at a time of day you choose
+- Sets it in Gluetun and in qBittorrent, Deluge or Transmission
+- Checks every few minutes that the port is still set, and sets it again if the VPN reconnected and Gluetun lost it
 
-# Features
+It needs a Windscribe Pro plan. It is not made by or connected to Windscribe, and uses the same web API as their app, which could change.
 
-- Automatically (re)create ephemeral port forwards in Windscribe
-- Automatically update your torrent client to use the new port
-- Support for multiple torrent clients:
-  - [Deluge](https://deluge-torrent.org/)
-  - [qBittorrent](https://www.qbittorrent.org/)
-  - [Transmission](https://transmissionbt.com/)
-  - Feel free to request or contribute more
-- Automatically update port forwarding in [Gluetun](https://github.com/passteque/gluetun)
+## Why this fork exists
 
-# Setup
+This is a fork of [dumbasPL/windscribe-ephemeral-port-torrent](https://github.com/dumbasPL/windscribe-ephemeral-port-torrent), which did the hard part of working out the Windscribe API. The original only looks at the port again once it expires. If the VPN reconnects in the meantime, Gluetun forgets the port and it stays closed for up to a week.
 
-## Getting authHash
+What is different here:
 
-### What? Why?
+| | Original | This fork |
+| --- | --- | --- |
+| Port lost after a VPN reconnect | Stays closed until the next renewal | Set again within `CHECK_INTERVAL` |
+| Renewal | One minute after the port expired | Optionally at a set time before that (`RENEW_AT`) |
+| VPN restarts | Whenever Gluetun's port differs | Only for a new port |
+| Restart that fails halfway | Could leave the VPN stopped | Always tries to start it again |
+| Rejected token | Generic API error | The log says what to do |
+| Container | Runs as root | Runs as an unprivileged user |
 
-A while ago [Windscribe added Cloudflare CAPTCHA, and their own CAPTCHA](https://github.com/dumbasPL/windscribe-ephemeral-port-torrent/issues/17)
-to the login endpoint, so we can no longer log in using the normal credentials reliably.
-Normal web sessions expire, but the session in the Windscribe app doesn't.
-Turns out that at some point, they decided to merge the APIs, and now the same token that's used in the app also works with the new web API.
-This means that you only need to extract it once, and as long as you don't log out of the desktop app, it will keep working.
+It also has tests, updated dependencies, and does not follow redirects with your keys.
 
-### How?
+## Setup
 
-Download the official app and log in
+### 1. Get your Windscribe token
 
-There is a (vibe coded) Python script available [here](./getAuthHash.py) that will extract it for you (Tested on Linux/Windows)
+Logging in with a password needs a CAPTCHA, so this uses the token (`authHash`) that the Windscribe desktop app stores. It also works if your account uses two-factor authentication.
 
-For manual extraction, the value you're looking for is named `authHash` and is located inside of the `wsnetSettings` key in:
- - Linux: `$XDG_CONFIG_HOME/Windscribe/Windscribe2.conf`
- - Windows: `HKCU\Software\Windscribe\Windscribe2`
- - Mac: `~/Library/Preferences/com.windscribe.Windscribe2.plist` (a binary plist)
+1. Install the [Windscribe desktop app](https://windscribe.com/download) and sign in.
+2. Run [`getAuthHash.py`](./getAuthHash.py) on the same computer: `python3 getAuthHash.py`
 
-The token gives access to your Windscribe account, so treat it like a password.
+**Do not log out of the app afterwards**, as that cancels the token. Quitting the app is fine. The token gives access to your Windscribe account, so treat it like a password.
 
-**DON'T LOG OUT! It will invalidate the session.**
-If you want to log out without invalidating it, remove the configuration files listed above instead.
+<details>
+<summary>Finding the token by hand</summary>
 
-## Configuration
+Look for `authHash` inside the `wsnetSettings` value in:
 
-Configuration is done using environment variables
+- macOS: `~/Library/Preferences/com.windscribe.Windscribe2.plist`
+- Linux: `~/.config/Windscribe/Windscribe2.conf`
+- Windows: `HKCU\Software\Windscribe\Windscribe2` in the registry
 
-At least one torrent client or gluetun is required to be configured.
+</details>
 
-| Variable | Description | Required | Default |
-| :-: | :-: | :-: | :-: |
-| WINDSCRIBE_AUTH_HASH | authHash extracted from the desktop app | YES |  |
-| DELUGE_URL | The base URL for the deluge web UI | NO |  |
-| DELUGE_PASSWORD | The password for the deluge web UI | NO |  |
-| DELUGE_HOST_ID | The internal host id to connect to in the deluge web UI. It will be printed in stdout after the first successful connection to deluge | Only if you have more than one connection configured in connection manager | If you have multiple configured in deluge web ui the app will print them out and keep retrying. If you have only one, that one will be used, and you don't need to specify it explicitly |
-| QBITTORRENT_URL | The base URL for the qBittorrent web UI | NO |  |
-| QBITTORRENT_API_KEY | The API key for the qBittorrent (qBittorrent >= v5.2.0) | NO |  |
-| TRANSMISSION_URL | The base URL for the transmission web UI (transmission >= 4.1) | NO |  |
-| TRANSMISSION_USERNAME | The username for the transmission web UI | NO |  |
-| TRANSMISSION_PASSWORD | The password for the transmission web UI | NO |  |
-| GLUETUN_URL | The base URL for the gluetun Control server | NO |  |
-| GLUETUN_API_KEY | The API key for the gluetun Control server (needs /v1/portforward permission, and /v1/vpn/status + /v1/publicip/ip when GLUETUN_RESTART is enabled) | NO |  |
-| GLUETUN_RESTART | Restart the VPN connection (stop + start) through the gluetun Control server once for every new Windscribe port. Also restarts once if gluetun has no port when this app starts | NO | false |
-| CHECK_INTERVAL | How often to check that gluetun and the torrent clients still use the port, and set it again if not (for example after the VPN reconnected). A duration such as `5m` or `1h`, `0` to disable. Does not contact Windscribe | NO | 5m |
-| RENEW_AT | Time of day (`HH:MM`, 24 hour) to renew the port at, on the last such time before it expires. This deletes the old port, although it is still valid, and requests a new one. If unset, the port is renewed once it has expired | NO |  |
-| TZ | Time zone used for `RENEW_AT` and the logs, for example `Europe/London` | NO | UTC |
-| WINDSCRIBE_RETRY_DELAY | how long to wait (in milliseconds) before retrying after a windscribe error. | NO | 3600000 (1 hour) |
-| WINDSCRIBE_EXTRA_DELAY | how long to wait (in milliseconds) after the ephemeral port expires before trying to create a new one. | NO | 60000 (1 minute) |
-| TORRENT_RETRY_DELAY | how long to wait (in milliseconds) before retrying after a torrent client error. Unreachable clients don't prevent the other clients from being updated. | NO | 300000 (5 minutes) |
+### 2. Give it access to Gluetun
 
-## Running
+Make up a long random key, for example with `openssl rand -hex 32`, and save this as `auth/config.toml` in the folder that is mounted as `/gluetun` in the Gluetun container:
 
-### Using docker (and docker compose in this example)
+```toml
+[[roles]]
+name = "port-helper"
+routes = ["GET /v1/portforward", "PUT /v1/portforward", "PUT /v1/vpn/status", "GET /v1/publicip/ip"]
+auth = "apikey"
+apikey = "your-random-key"
+```
+
+Remove `FIREWALL_VPN_INPUT_PORTS` from Gluetun if you set it for the old port, then restart Gluetun.
+
+### 3. Get a qBittorrent API key
+
+In qBittorrent 5.2 or later, create an API key in the Web UI settings. For Deluge or Transmission see [all settings](#all-settings).
+
+### 4. Run the container
+
+The examples share Gluetun's network. The helper can then reach both apps on `127.0.0.1`, and no extra ports have to be opened.
+
+#### Docker Compose
 
 ```yaml
 services:
-  windscribe-ephemeral-port-torrent:
-    image: ghcr.io/greatdane/windscribe-ephemeral-port-torrent:latest
-    restart: unless-stopped
+  gluetun:
+    image: qmcgaw/gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun
+    volumes:
+      - ./gluetun:/gluetun # contains auth/config.toml
+    ports:
+      - 8080:8080 # qBittorrent web UI
     environment:
-      WINDSCRIBE_AUTH_HASH: <authHash>
-      # DELUGE_URL: http://deluge:8112
-      # DELUGE_PASSWORD: <password>
-      # QBITTORRENT_URL: http://qbittorrent:8080
-      # QBITTORRENT_API_KEY: <apiKey>
-      # TRANSMISSION_URL: http://transmission:9091
-      # TRANSMISSION_USERNAME: <username>
-      # TRANSMISSION_PASSWORD: <password>
-      # GLUETUN_URL: http://gluetun:8000
-      # GLUETUN_API_KEY: <apiKey>
-      # GLUETUN_RESTART: true
-      # CHECK_INTERVAL: 5m
-      # RENEW_AT: "04:30"
-      # TZ: Europe/London
+      VPN_SERVICE_PROVIDER: windscribe
+      VPN_TYPE: openvpn
+      OPENVPN_USER: <user>
+      OPENVPN_PASSWORD: <password>
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent
+    network_mode: service:gluetun
+    volumes:
+      - ./qbittorrent:/config
+      - ./downloads:/downloads
+    restart: unless-stopped
+
+  windscribe-port-helper:
+    image: ghcr.io/greatdane/windscribe-port-helper
+    network_mode: service:gluetun
+    environment:
+      WINDSCRIBE_AUTH_HASH: <token from step 1>
+      GLUETUN_URL: http://127.0.0.1:8000
+      GLUETUN_API_KEY: <key from step 2>
+      GLUETUN_RESTART: "true"
+      QBITTORRENT_URL: http://127.0.0.1:8080
+      QBITTORRENT_API_KEY: <key from step 3>
+      RENEW_AT: "04:30"
+      TZ: Europe/London
+    read_only: true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
 ```
 
-### Replacing the port right away
+#### Unraid
 
-Start the app with `-renew` to replace the current port at startup. Remove the flag again afterwards, or every start requests a new port.
+In the **Docker** tab choose **Add Container** and fill in:
 
-An existing port with different external and internal numbers is always replaced, because torrent clients need them to match.
+- **Name:** `windscribe-port-helper`
+- **Repository:** `ghcr.io/greatdane/windscribe-port-helper`
+- **Network Type:** the option to use another container's network, then your Gluetun container
 
-### Native
+Then use **Add another Path, Port, Variable, Label or Device** to add each entry under `environment` above as a **Variable**. Unraid sets `TZ` itself. In the list of containers, place the helper below Gluetun so that it starts later.
 
-make a `.env` file with the necessary configuration
+#### Docker
 
 ```bash
-go build -o windscribe-ephemeral-port-torrent
-./windscribe-ephemeral-port-torrent
+docker run -d --name windscribe-port-helper --restart unless-stopped \
+  --network container:gluetun --read-only --cap-drop ALL \
+  -e WINDSCRIBE_AUTH_HASH=<token> \
+  -e GLUETUN_URL=http://127.0.0.1:8000 -e GLUETUN_API_KEY=<key> -e GLUETUN_RESTART=true \
+  -e QBITTORRENT_URL=http://127.0.0.1:8080 -e QBITTORRENT_API_KEY=<key> \
+  -e RENEW_AT=04:30 -e TZ=Europe/London \
+  ghcr.io/greatdane/windscribe-port-helper
 ```
 
-Make yourself a systemd service or something
+## Reading the log
 
-# AI disclaimer
+When all is well there is one line per renewal, and the regular checks log nothing:
 
-[Previous versions](https://github.com/dumbasPL/windscribe-ephemeral-port-torrent/tree/v2)
-of this project were fully handwritten by dumbasPL, this is an AI-assisted rewrite of the original 
-codebase in GO with support for more torrent clients.
+```
+OK: port 12345 is set everywhere, next renewal Thu 7 Jan 04:30 GMT
+```
 
-The changes in this fork were also written with AI assistance.
+| Message | Meaning |
+| --- | --- |
+| `Set port 12345 in gluetun (was not set)` | The VPN reconnected and the port was set again. Nothing to do |
+| `ERROR: Windscribe rejected the token` | You were logged out. Sign in to the Windscribe app, replace `WINDSCRIBE_AUTH_HASH` and restart the container |
+| `ERROR: could not update the Windscribe port` | Windscribe could not be reached or refused. It is tried again automatically, and the next line says how long the current port still works |
+| `ERROR: could not read the port from ...` or `could not set port ...` | Gluetun or the torrent client is not running, or its address or key is wrong |
 
-# License
+## All settings
+
+Set at least one of Gluetun, qBittorrent, Deluge or Transmission.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `WINDSCRIBE_AUTH_HASH` | Token from the Windscribe desktop app. **Required** | |
+| `RENEW_AT` | Time of day (`HH:MM`, 24 hour) to renew the port, on the last such time before it expires. If not set, it is renewed one minute after it expired | |
+| `CHECK_INTERVAL` | How often to check that the port is still set, such as `5m` or `1h`, or `0` to turn it off. Does not contact Windscribe | `5m` |
+| `TZ` | Time zone for `RENEW_AT` and the log | `UTC` |
+| `GLUETUN_URL` | Address of Gluetun's control server | |
+| `GLUETUN_API_KEY` | Key from Gluetun's `auth/config.toml` | |
+| `GLUETUN_RESTART` | Reconnect the VPN for every new port. Also reconnects if Gluetun has no port when the helper starts | `false` |
+| `QBITTORRENT_URL` | Address of the qBittorrent web UI | |
+| `QBITTORRENT_API_KEY` | qBittorrent API key (5.2 or later) | |
+| `DELUGE_URL` | Address of the Deluge web UI | |
+| `DELUGE_PASSWORD` | Password for the Deluge web UI | |
+| `DELUGE_HOST_ID` | Only needed if Deluge has several hosts. The log lists them | |
+| `TRANSMISSION_URL` | Address of the Transmission web UI (4.1 or later) | |
+| `TRANSMISSION_USERNAME` | Transmission username. Required for Transmission | |
+| `TRANSMISSION_PASSWORD` | Transmission password. Required for Transmission | |
+| `WINDSCRIBE_RETRY_DELAY` | Milliseconds to wait after a failed Windscribe request | `3600000` (1 hour) |
+| `WINDSCRIBE_EXTRA_DELAY` | Milliseconds to wait after the port expired, without `RENEW_AT` | `60000` (1 minute) |
+| `TORRENT_RETRY_DELAY` | Milliseconds to wait after Gluetun or a torrent client failed | `300000` (5 minutes) |
+
+Good to know:
+
+- Renewing deletes the old port and requests a new one, so the number changes. With `GLUETUN_RESTART` the VPN drops for a few seconds.
+- An existing Windscribe port with different external and internal numbers is replaced, because torrent clients need them to match.
+- To replace the port right away, start the container once with the argument `-renew`.
+
+## Building it yourself
+
+```bash
+docker build -t windscribe-port-helper .
+```
+
+Or with Go: `go build -o windscribe-port-helper .` It also reads settings from a `.env` file in the current folder.
+
+## Credits and license
+
+Based on the work of [dumbasPL (nezu)](https://github.com/dumbasPL/windscribe-ephemeral-port-torrent). Both the original Go version and the changes in this fork were written with AI assistance.
 
 [MIT](./LICENSE)
-
-# Contributing
-
-With pet projects, I prefer to write things myself.
-No guarantees that I won't abandon your PR for 2 years and then re-write it.
-Debugging, testing, and feedback always welcome.

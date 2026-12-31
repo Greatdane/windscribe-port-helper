@@ -27,6 +27,13 @@ const (
 // returns the time the port was created rather than when it ends.
 const expiryExtension = 7 * 86400
 
+// errCodeInvalidSession is what the API answers when the authHash is unknown,
+// for example because the user logged out of the Windscribe app.
+const errCodeInvalidSession = 701
+
+// ErrInvalidToken means that the authHash has to be replaced by the user.
+var ErrInvalidToken = errors.New("windscribe rejected the token")
+
 // Client talks to the Windscribe API using a long-lived authHash.
 type Client struct {
 	httpClient *http.Client
@@ -77,7 +84,7 @@ func (c *Client) UpdatePort() (portforward.Port, error) {
 	}
 
 	if current != nil && current.Ext != current.Internal {
-		log.Printf("Detected mismatched ports, removing existing ports")
+		log.Printf("Windscribe port has different external (%d) and internal (%d) numbers, replacing it", current.Ext, current.Internal)
 		if err := c.removeEphemeralPort(int(current.Ext)); err != nil {
 			return portforward.Port{}, err
 		}
@@ -86,13 +93,10 @@ func (c *Client) UpdatePort() (portforward.Port, error) {
 	}
 
 	if current == nil {
-		log.Printf("No windscribe port configured, requesting new matching ephemeral port")
 		current, err = c.requestMatchingEphemeralPort()
 		if err != nil {
 			return portforward.Port{}, err
 		}
-	} else {
-		log.Printf("Using existing windscribe ephemeral port: %d", current.Ext)
 	}
 
 	if current.Ext < 1 || current.Ext > 65535 {
@@ -131,7 +135,7 @@ func (c *Client) GetPort() (*portforward.Port, error) {
 func (c *Client) getEphemeralPort() (*epf, error) {
 	var raw json.RawMessage
 	if err := c.request(http.MethodGet, nil, &raw); err != nil {
-		return nil, fmt.Errorf("failed to get port forwarding info: %v", err)
+		return nil, fmt.Errorf("get port: %w", err)
 	}
 	// "epf" is false when no port is configured.
 	if string(raw) == "false" {
@@ -139,7 +143,7 @@ func (c *Client) getEphemeralPort() (*epf, error) {
 	}
 	var e epf
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return nil, fmt.Errorf("failed to decode port forwarding info: %v", err)
+		return nil, fmt.Errorf("decode port: %w", err)
 	}
 	return &e, nil
 }
@@ -149,13 +153,11 @@ func (c *Client) removeEphemeralPort(port int) error {
 	// Only "false" is known to mean that there was nothing to remove.
 	var removed json.RawMessage
 	if err := c.request(http.MethodDelete, form, &removed); err != nil {
-		return fmt.Errorf("failed to remove ephemeral port: %v", err)
+		return fmt.Errorf("remove port: %w", err)
 	}
 
-	if string(removed) == "false" {
-		log.Printf("Tried to remove a non-existent ephemeral port, ignoring")
-	} else {
-		log.Printf("Deleted ephemeral port")
+	if string(removed) != "false" {
+		log.Printf("Removed old Windscribe port %d", port)
 	}
 	return nil
 }
@@ -163,13 +165,13 @@ func (c *Client) removeEphemeralPort(port int) error {
 func (c *Client) requestMatchingEphemeralPort() (*epf, error) {
 	var e *epf
 	if err := c.request(http.MethodPost, nil, &e); err != nil {
-		return nil, fmt.Errorf("failed to request ephemeral port: %v", err)
+		return nil, fmt.Errorf("request new port: %w", err)
 	}
 	if e == nil {
 		return nil, errors.New("no ephemeral port present after request")
 	}
 
-	log.Printf("Created new matching ephemeral port: %d", e.Ext)
+	log.Printf("Got new Windscribe port %d", e.Ext)
 	return e, nil
 }
 
@@ -212,6 +214,9 @@ func (c *Client) request(method string, form url.Values, out any) error {
 	}
 	if err := json.Unmarshal(respBody, &res); err != nil {
 		return fmt.Errorf("%s %s: status %d, decoding response: %v", method, apiURL, resp.StatusCode, err)
+	}
+	if res.ErrorCode == errCodeInvalidSession {
+		return fmt.Errorf("%w: %s", ErrInvalidToken, res.ErrorMessage)
 	}
 	if res.ErrorCode != 0 || res.Data == nil {
 		return fmt.Errorf("%s %s: status %d, error %d: %s", method, apiURL, resp.StatusCode, res.ErrorCode, res.ErrorMessage)

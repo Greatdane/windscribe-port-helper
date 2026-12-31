@@ -1,13 +1,19 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"windscribe-ephemeral-port-torrent/config"
 	"windscribe-ephemeral-port-torrent/portforward"
+	"windscribe-ephemeral-port-torrent/windscribe"
 )
 
 var start = time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
@@ -154,5 +160,31 @@ func TestNextRenewal(t *testing.T) {
 		if !got.Equal(tc.want) || renew != tc.renew {
 			t.Errorf("%s: got %v %v, want %v %v", name, got, renew, tc.want, tc.renew)
 		}
+	}
+}
+
+func TestLogSaysWhatToDoAboutARejectedToken(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+
+	s, p, _ := setup(config.Config{CheckInterval: 5 * time.Minute})
+	p.err = fmt.Errorf("get port: %w: Session is invalid", windscribe.ErrInvalidToken)
+	s.step(start)
+	for _, want := range []string{"ERROR: ", "WINDSCRIBE_AUTH_HASH", "port 1000 works until Thu 7 Jan 14:00 UTC"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q is missing in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "OK:") {
+		t.Errorf("claims success:\n%s", out.String())
+	}
+
+	out.Reset()
+	p.err = nil
+	s.step(start.Add(time.Hour))
+	s.step(start.Add(time.Hour + 5*time.Minute))
+	if n := strings.Count(out.String(), "\n"); n != 1 || !strings.Contains(out.String(), "OK: port 1000") {
+		t.Errorf("want one line once it works again, got:\n%s", out.String())
 	}
 }
