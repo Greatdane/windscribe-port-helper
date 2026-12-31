@@ -37,7 +37,11 @@ func New(ctx context.Context, url, username, password string) (*Client, error) {
 		baseURL:  rpcURL(url),
 		username: username,
 		password: password,
-		http:     &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Never forward credentials to wherever a redirect points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 
 	if err := c.sessionGet(ctx); err != nil {

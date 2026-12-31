@@ -4,7 +4,11 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 	_ "time/tzdata" // lets TZ work in images without a time zone database
 
@@ -18,20 +22,46 @@ import (
 )
 
 func main() {
+	renew := flag.Bool("renew", false, "replace the current port at startup, even if it is still valid")
+	flag.Parse()
+
 	cfg, err := config.Load(".env")
 	if err != nil {
 		log.Fatal(err)
 	}
 
+	// Only checked between steps, so that a VPN restart is never interrupted.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	provider := windscribe.New(cfg.WindscribeAuthHash)
 
 	s := newScheduler(cfg, provider, initTorrentClients(cfg))
+	s.renew = *renew
 	for {
 		// Use the wall clock and sleep in short steps, because the monotonic
 		// clock and timers may stand still while the host is suspended.
 		next := s.step(time.Now().Round(0))
-		for wait := time.Until(next); wait > 0; wait = time.Until(next) {
-			time.Sleep(min(wait, time.Minute))
+		if !sleepUntil(ctx, next) {
+			log.Printf("Shutting down")
+			return
+		}
+	}
+}
+
+// sleepUntil returns false if ctx was cancelled before next.
+func sleepUntil(ctx context.Context, next time.Time) bool {
+	for {
+		wait := time.Until(next)
+		if ctx.Err() != nil {
+			return false
+		}
+		if wait <= 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(min(wait, time.Minute)):
 		}
 	}
 }

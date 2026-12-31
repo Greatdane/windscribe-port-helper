@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -110,19 +111,36 @@ func TestRenewAtReplacesPortBeforeExpiryAndRetries(t *testing.T) {
 
 func TestStaleExpiryDoesNotLoop(t *testing.T) {
 	s, p, _ := setup(config.Config{})
+	p.port.Expires = start.Add(-30 * 24 * time.Hour) // still in the past after renewing
+	if next := s.step(start); !next.Equal(start.Add(time.Hour)) || p.renewals != 1 {
+		t.Fatalf("next %v, renewals %d", next, p.renewals)
+	}
+}
+
+func TestExpiredPortIsReplaced(t *testing.T) {
+	s, p, c := setup(config.Config{})
 	p.port.Expires = start.Add(-time.Hour)
-	if next := s.step(start); !next.Equal(start.Add(time.Hour)) {
-		t.Fatalf("next %v", next)
+	s.step(start)
+	if p.renewals != 1 || c.port != 1001 || !s.nextUpdate.After(start.Add(6*24*time.Hour)) {
+		t.Fatalf("renewals %d, port %d, next update %v", p.renewals, c.port, s.nextUpdate)
+	}
+}
+
+func TestSleepUntilStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if sleepUntil(ctx, time.Now().Add(time.Hour)) || !sleepUntil(t.Context(), time.Now()) {
+		t.Fatal("wrong result")
 	}
 }
 
 func TestNextRenewal(t *testing.T) {
-	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	loc, err := time.LoadLocation("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := &config.TimeOfDay{Hour: 4, Minute: 30}
-	day := func(d, h, m int) time.Time { return time.Date(2027, 1, d, h, m, 0, 0, tokyo) }
+	day := func(d, h, m int) time.Time { return time.Date(2027, 1, d, h, m, 0, 0, loc) }
 	for name, tc := range map[string]struct {
 		now, expires, want time.Time
 		renew              bool

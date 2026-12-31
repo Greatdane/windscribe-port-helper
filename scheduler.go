@@ -59,6 +59,10 @@ func (s *scheduler) updateProvider(now time.Time) {
 	}
 
 	port, err := update()
+	if err == nil && !s.renew && !port.Expires.After(now) {
+		log.Printf("Windscribe still lists an expired port, replacing it")
+		port, err = s.provider.RenewPort()
+	}
 	if err != nil {
 		// renew stays set so that the retry finishes the renewal.
 		log.Printf("Windscribe update failed: %v", err)

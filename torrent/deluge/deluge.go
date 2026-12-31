@@ -28,7 +28,11 @@ func New(ctx context.Context, url, password, defaultHostID string) (*Client, err
 	d, err := deluge.New(ctx, &deluge.Config{
 		URL:      url,
 		Password: password,
-		Client:   &http.Client{Timeout: 30 * time.Second},
+		Client: &http.Client{
+			Timeout: 30 * time.Second,
+			// Never forward credentials to wherever a redirect points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("connect to deluge: %v", err)

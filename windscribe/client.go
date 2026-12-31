@@ -38,9 +38,13 @@ type Client struct {
 // New creates a Client authenticated with the given authHash.
 func New(authHash string) *Client {
 	return &Client{
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		url:        apiURL,
-		authHash:   authHash,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+			// Never forward credentials to wherever a redirect points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		url:      apiURL,
+		authHash: authHash,
 	}
 }
 
@@ -91,6 +95,10 @@ func (c *Client) UpdatePort() (portforward.Port, error) {
 		log.Printf("Using existing windscribe ephemeral port: %d", current.Ext)
 	}
 
+	if current.Ext < 1 || current.Ext > 65535 {
+		return portforward.Port{}, fmt.Errorf("windscribe returned an invalid port: %d", current.Ext)
+	}
+
 	port := portforward.Port{
 		Port:    int(current.Ext),
 		Expires: time.Unix(int64(current.StartTS)+expiryExtension, 0),
@@ -138,12 +146,13 @@ func (c *Client) getEphemeralPort() (*epf, error) {
 
 func (c *Client) removeEphemeralPort(port int) error {
 	form := url.Values{"id": {strconv.Itoa(port)}}
-	var removed bool
+	// Only "false" is known to mean that there was nothing to remove.
+	var removed json.RawMessage
 	if err := c.request(http.MethodDelete, form, &removed); err != nil {
 		return fmt.Errorf("failed to remove ephemeral port: %v", err)
 	}
 
-	if !removed {
+	if string(removed) == "false" {
 		log.Printf("Tried to remove a non-existent ephemeral port, ignoring")
 	} else {
 		log.Printf("Deleted ephemeral port")

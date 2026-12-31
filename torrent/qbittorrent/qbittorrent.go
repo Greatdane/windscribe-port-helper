@@ -27,7 +27,11 @@ func New(ctx context.Context, baseURL, apiKey string) (*Client, error) {
 	c := &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		apiKey:  apiKey,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: 30 * time.Second,
+			// Never forward credentials to wherever a redirect points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 
 	if _, err := c.version(ctx); err != nil {

@@ -109,6 +109,15 @@ func Load(path string) (*Config, error) {
 	if cfg.WindscribeExtraDelay, err = envDurationMs("WINDSCRIBE_EXTRA_DELAY", 60*1000); err != nil {
 		return nil, err
 	}
+	if cfg.TorrentRetryDelay < 10*time.Second {
+		return nil, errors.New("TORRENT_RETRY_DELAY must be at least 10000 (10 seconds)")
+	}
+	if cfg.WindscribeRetryDelay < time.Minute {
+		return nil, errors.New("WINDSCRIBE_RETRY_DELAY must be at least 60000 (1 minute)")
+	}
+	if cfg.WindscribeExtraDelay < 0 {
+		return nil, errors.New("WINDSCRIBE_EXTRA_DELAY must not be negative")
+	}
 	if cfg.CheckInterval, err = envCheckInterval("CHECK_INTERVAL", 5*time.Minute); err != nil {
 		return nil, err
 	}

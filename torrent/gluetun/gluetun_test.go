@@ -10,6 +10,7 @@ import (
 type fakeServer struct {
 	port        int
 	statuses    []string
+	failStopped bool
 	failRunning bool
 }
 
@@ -24,7 +25,7 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "PUT /v1/vpn/status":
 		var body struct{ Status string }
 		json.NewDecoder(r.Body).Decode(&body)
-		if f.failRunning && body.Status == "running" {
+		if f.failStopped && body.Status == "stopped" || f.failRunning && body.Status == "running" {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -35,7 +36,54 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func fast(t *testing.T) {
+	start, settle := startDelay, settleDelay
+	startDelay, settleDelay = 0, 0
+	t.Cleanup(func() { startDelay, settleDelay = start, settle })
+}
+
+func TestStartsVPNEvenIfStoppingFailed(t *testing.T) {
+	fast(t)
+	f := &fakeServer{failStopped: true}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c, err := New(t.Context(), srv.URL, "key", &Restarter{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetPort(1000); err == nil || len(f.statuses) != 1 || f.statuses[0] != "running" {
+		t.Fatalf("err %v, statuses %v", err, f.statuses)
+	}
+}
+
+func TestNoRestartWhenPortWasSetBeforeStartup(t *testing.T) {
+	fast(t)
+	f := &fakeServer{port: 1000}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c, err := New(t.Context(), srv.URL, "key", &Restarter{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.port = 0
+	if err := c.SetPort(1000); err != nil || f.port != 1000 || len(f.statuses) != 0 {
+		t.Fatalf("err %v, port %d, statuses %v", err, f.port, f.statuses)
+	}
+}
+
+func TestKeyIsNotSentToRedirectTarget(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer other.Close()
+	srv := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusFound))
+	defer srv.Close()
+	if _, err := New(t.Context(), srv.URL, "key", &Restarter{}); err == nil || reached {
+		t.Fatalf("err %v, reached %v", err, reached)
+	}
+}
+
 func TestRestartsOncePerPort(t *testing.T) {
+	fast(t)
 	f := &fakeServer{}
 	srv := httptest.NewServer(f)
 	defer srv.Close()

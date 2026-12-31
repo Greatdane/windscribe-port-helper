@@ -15,6 +15,18 @@ import (
 	"time"
 )
 
+const (
+	requestTimeout = 60 * time.Second
+	tunnelTimeout  = 60 * time.Second
+	startAttempts  = 5
+)
+
+// Variables so that tests do not have to wait.
+var (
+	startDelay  = 2 * time.Second
+	settleDelay = 3 * time.Second
+)
+
 // Client manages the port forwarded by a Gluetun VPN container.
 type Client struct {
 	baseURL string
@@ -23,7 +35,7 @@ type Client struct {
 	http    *http.Client
 }
 
-// Restarter remembers which port the VPN was last restarted for. A connection
+// Restarter remembers which port the current VPN connection was made for. A connection
 // only needs restarting when Windscribe assigned another port, not when gluetun
 // lost the port because the VPN reconnected on its own.
 type Restarter struct {
@@ -39,7 +51,11 @@ func New(ctx context.Context, baseURL, apiKey string, restart *Restarter) (*Clie
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		apiKey:  apiKey,
 		restart: restart,
-		http:    &http.Client{Timeout: 30 * time.Second},
+		http: &http.Client{
+			Timeout: requestTimeout,
+			// Never forward credentials to wherever a redirect points.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 
 	if _, err := c.getPort(ctx); err != nil {
@@ -57,8 +73,7 @@ func (c *Client) GetPort() (int, error) {
 }
 
 // SetPort restarts the VPN connection when needed and then overrides Gluetun's
-// forwarded ports with just port. An error is returned if the VPN could not be
-// restarted, so that the caller retries instead of leaving it stopped.
+// forwarded ports with just port.
 func (c *Client) SetPort(port int) error {
 	if c.restart.Enabled && c.restart.port != port {
 		log.Printf("Restarting gluetun VPN to apply port %d", port)
@@ -66,6 +81,11 @@ func (c *Client) SetPort(port int) error {
 			return fmt.Errorf("restart vpn: %v", err)
 		}
 		c.restart.port = port
+		// Gluetun clears the forwarded ports when it finishes bringing the
+		// tunnel up, so setting the port any earlier would be pointless.
+		if err := c.waitTunnelUp(context.Background(), tunnelTimeout); err != nil {
+			return err
+		}
 	}
 
 	body, err := json.Marshal(map[string]any{"ports": []int{port}})
@@ -77,27 +97,31 @@ func (c *Client) SetPort(port int) error {
 }
 
 // restartVPN stops and starts the VPN through the control server so that a
-// changed forwarded port takes effect on a fresh connection. It returns once
-// the tunnel is up, since gluetun clears the forwarded ports when it finishes
-// bringing the tunnel up.
+// changed forwarded port takes effect on a fresh connection. Once stopping was
+// attempted it always tries to start the VPN again, even if stopping seemed to
+// fail, because the VPN may have been stopped regardless.
 func (c *Client) restartVPN(ctx context.Context) error {
-	for _, status := range []string{"stopped", "running"} {
-		body, err := json.Marshal(map[string]string{"status": status})
-		if err != nil {
-			return err
+	stopErr := c.setVPNStatus(ctx, "stopped")
+
+	var startErr error
+	for range startAttempts {
+		// Give gluetun a moment to fully stop, or to recover from an error.
+		time.Sleep(startDelay)
+		if startErr = c.setVPNStatus(ctx, "running"); startErr == nil {
+			break
 		}
-		if _, err := c.request(ctx, http.MethodPut, "/v1/vpn/status", body); err != nil {
-			return fmt.Errorf("set vpn status to %s: %v", status, err)
-		}
-		if status == "stopped" {
-			// Give gluetun a moment to fully stop before starting again.
-			time.Sleep(time.Second)
-		}
+		log.Printf("Failed to start gluetun VPN: %v", startErr)
 	}
-	// The VPN is running again and gluetun keeps trying to connect by itself,
-	// so a slow connection must not lead to another restart.
-	if err := c.waitTunnelUp(ctx, 60*time.Second); err != nil {
-		log.Printf("Gluetun is slow to reconnect: %v", err)
+	return errors.Join(stopErr, startErr)
+}
+
+func (c *Client) setVPNStatus(ctx context.Context, status string) error {
+	body, err := json.Marshal(map[string]string{"status": status})
+	if err != nil {
+		return err
+	}
+	if _, err := c.request(ctx, http.MethodPut, "/v1/vpn/status", body); err != nil {
+		return fmt.Errorf("set vpn status to %s: %v", status, err)
 	}
 	return nil
 }
@@ -123,7 +147,7 @@ func (c *Client) waitTunnelUp(ctx context.Context, timeout time.Duration) error 
 		}
 	}
 
-	time.Sleep(3 * time.Second)
+	time.Sleep(settleDelay)
 	return nil
 }
 
@@ -133,6 +157,9 @@ func (c *Client) getPort(ctx context.Context) (int, error) {
 	}
 	if err := c.get(ctx, "/v1/portforward", &res); err != nil {
 		return 0, err
+	}
+	if res.Port != 0 {
+		c.restart.port = res.Port
 	}
 	return res.Port, nil
 }

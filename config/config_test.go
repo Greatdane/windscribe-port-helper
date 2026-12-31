@@ -20,6 +20,13 @@ func TestTimingSettings(t *testing.T) {
 	if c, err := load("0", "04:30"); err != nil || c.CheckInterval != 0 || *c.RenewAt != (TimeOfDay{4, 30}) {
 		t.Fatalf("set: %+v, %v", c, err)
 	}
+	for _, name := range []string{"WINDSCRIBE_RETRY_DELAY", "TORRENT_RETRY_DELAY"} {
+		t.Setenv(name, "0")
+		if _, err := load("", ""); err == nil {
+			t.Errorf("accepted %s=0", name)
+		}
+		t.Setenv(name, "")
+	}
 	for _, bad := range [][2]string{{"1s", ""}, {"-5m", ""}, {"5", ""}, {"", "25:00"}, {"", "4am"}} {
 		if _, err := load(bad[0], bad[1]); err == nil {
 			t.Errorf("accepted %q", bad)

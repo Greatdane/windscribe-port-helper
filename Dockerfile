@@ -10,7 +10,7 @@ COPY . .
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/windscribe-ephemeral-port-torrent .
 
-FROM gcr.io/distroless/static-debian13
+FROM gcr.io/distroless/static-debian13:nonroot
 
 COPY --from=build /out/windscribe-ephemeral-port-torrent /windscribe-ephemeral-port-torrent
 
