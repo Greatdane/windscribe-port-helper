@@ -1,3 +1,5 @@
+<img src="./logo.png" alt="" width="96">
+
 # windscribe-port-helper
 
 Keeps your Windscribe forwarded port working, without you having to touch it.
@@ -128,7 +130,7 @@ In the **Docker** tab choose **Add Container** and fill in:
 - **Repository:** `ghcr.io/greatdane/windscribe-port-helper`
 - **Network Type:** the option to use another container's network, then your Gluetun container
 
-Then use **Add another Path, Port, Variable, Label or Device** to add each entry under `environment` above as a **Variable**. Unraid sets `TZ` itself. In the list of containers, place the helper below Gluetun so that it starts later.
+Then use **Add another Path, Port, Variable, Label or Device** to add each entry under `environment` above as a **Variable**. Unraid sets `TZ` itself. For the logo, turn on **Advanced View** and set **Icon URL** to `https://raw.githubusercontent.com/Greatdane/windscribe-port-helper/master/logo.png`. In the list of containers, place the helper below Gluetun so that it starts later.
 
 #### Docker
 

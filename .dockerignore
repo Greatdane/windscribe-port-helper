@@ -5,3 +5,5 @@
 Dockerfile
 windscribe-ephemeral-port-torrent
 windscribe-port-helper
+logo.*
+README.md
