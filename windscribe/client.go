@@ -30,6 +30,7 @@ const expiryExtension = 7 * 86400
 // Client talks to the Windscribe API using a long-lived authHash.
 type Client struct {
 	httpClient *http.Client
+	url        string
 	authHash   string
 	portCache  *portforward.Port
 }
@@ -37,7 +38,8 @@ type Client struct {
 // New creates a Client authenticated with the given authHash.
 func New(authHash string) *Client {
 	return &Client{
-		httpClient: &http.Client{},
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+		url:        apiURL,
 		authHash:   authHash,
 	}
 }
@@ -95,6 +97,21 @@ func (c *Client) UpdatePort() (portforward.Port, error) {
 	}
 	c.portCache = &port
 	return port, nil
+}
+
+// RenewPort removes the current ephemeral port, if any, and requests a new one.
+func (c *Client) RenewPort() (portforward.Port, error) {
+	current, err := c.getEphemeralPort()
+	if err != nil {
+		return portforward.Port{}, err
+	}
+	if current != nil {
+		if err := c.removeEphemeralPort(int(current.Ext)); err != nil {
+			return portforward.Port{}, err
+		}
+		c.portCache = nil
+	}
+	return c.UpdatePort()
 }
 
 // GetPort returns the last known forwarded port, or nil if none is cached.
@@ -155,7 +172,7 @@ func (c *Client) request(method string, form url.Values, out any) error {
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
-	req, err := http.NewRequest(method, apiURL, body)
+	req, err := http.NewRequest(method, c.url, body)
 	if err != nil {
 		return err
 	}

@@ -61,7 +61,10 @@ At least one torrent client or gluetun is required to be configured.
 | TRANSMISSION_PASSWORD | The password for the transmission web UI | NO |  |
 | GLUETUN_URL | The base URL for the gluetun Control server | NO |  |
 | GLUETUN_API_KEY | The API key for the gluetun Control server (needs /v1/portforward permission, and /v1/vpn/status + /v1/publicip/ip when GLUETUN_RESTART is enabled) | NO |  |
-| GLUETUN_RESTART | Restart the VPN connection (stop + start) through the gluetun Control server whenever the forwarded port changes | NO | false |
+| GLUETUN_RESTART | Restart the VPN connection (stop + start) through the gluetun Control server once for every new Windscribe port. Also restarts once at startup if gluetun does not have the port yet | NO | false |
+| CHECK_INTERVAL | How often to check that gluetun and the torrent clients still use the port, and set it again if not (for example after the VPN reconnected). A duration such as `5m` or `1h`, `0` to disable. Does not contact Windscribe | NO | 5m |
+| RENEW_AT | Time of day (`HH:MM`, 24 hour) to renew the port at, on the last such time before it expires. If unset, the port is renewed once it has expired | NO |  |
+| TZ | Time zone used for `RENEW_AT` and the logs, for example `Asia/Tokyo` | NO | UTC |
 | WINDSCRIBE_RETRY_DELAY | how long to wait (in milliseconds) before retrying after a windscribe error. | NO | 3600000 (1 hour) |
 | WINDSCRIBE_EXTRA_DELAY | how long to wait (in milliseconds) after the ephemeral port expires before trying to create a new one. | NO | 60000 (1 minute) |
 | TORRENT_RETRY_DELAY | how long to wait (in milliseconds) before retrying after a torrent client error. Unreachable clients don't prevent the other clients from being updated. | NO | 300000 (5 minutes) |
@@ -87,6 +90,9 @@ services:
       # GLUETUN_URL: http://gluetun:8000
       # GLUETUN_API_KEY: <apiKey>
       # GLUETUN_RESTART: true
+      # CHECK_INTERVAL: 5m
+      # RENEW_AT: "04:30"
+      # TZ: Asia/Tokyo
 ```
 
 ### Native

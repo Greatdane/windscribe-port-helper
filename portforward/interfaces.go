@@ -16,6 +16,9 @@ type PortProvider interface {
 	// UpdatePort ensures a forwarded port exists, creating or renewing it,
 	// and returns the resulting port together with its expiry.
 	UpdatePort() (Port, error)
+	// RenewPort replaces the forwarded port with a new one, even if the
+	// current one is still valid.
+	RenewPort() (Port, error)
 	// GetPort returns the last known forwarded port, or nil if none is
 	// cached (for example after a failed renewal).
 	GetPort() (*Port, error)

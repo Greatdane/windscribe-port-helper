@@ -17,6 +17,8 @@ type Config struct {
 	WindscribeAuthHash   string
 	WindscribeRetryDelay time.Duration
 	WindscribeExtraDelay time.Duration
+	CheckInterval        time.Duration
+	RenewAt              *TimeOfDay
 
 	DelugeURL      string
 	DelugePassword string
@@ -32,6 +34,11 @@ type Config struct {
 	GluetunURL     string
 	GluetunAPIKey  string
 	GluetunRestart bool
+}
+
+// TimeOfDay is a wall clock time in the local time zone.
+type TimeOfDay struct {
+	Hour, Minute int
 }
 
 // HasDeluge reports whether Deluge is configured.
@@ -102,8 +109,43 @@ func Load(path string) (*Config, error) {
 	if cfg.WindscribeExtraDelay, err = envDurationMs("WINDSCRIBE_EXTRA_DELAY", 60*1000); err != nil {
 		return nil, err
 	}
+	if cfg.CheckInterval, err = envCheckInterval("CHECK_INTERVAL", 5*time.Minute); err != nil {
+		return nil, err
+	}
+	if cfg.RenewAt, err = envTimeOfDay("RENEW_AT"); err != nil {
+		return nil, err
+	}
 
 	return &cfg, nil
+}
+
+// envCheckInterval reads a duration such as "5m" or "1h". 0 disables checks.
+func envCheckInterval(name string, def time.Duration) (time.Duration, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("environment variable %s must be a duration such as 5m: %v", name, err)
+	}
+	if d != 0 && d < 10*time.Second {
+		return 0, fmt.Errorf("environment variable %s must be 0 or at least 10s", name)
+	}
+	return d, nil
+}
+
+// envTimeOfDay reads a 24 hour HH:MM time, returning nil when it is not set.
+func envTimeOfDay(name string) (*TimeOfDay, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil, nil
+	}
+	t, err := time.Parse("15:04", raw)
+	if err != nil {
+		return nil, fmt.Errorf("environment variable %s must be a time such as 04:30: %v", name, err)
+	}
+	return &TimeOfDay{Hour: t.Hour(), Minute: t.Minute()}, nil
 }
 
 func envDurationMs(name string, def int64) (time.Duration, error) {

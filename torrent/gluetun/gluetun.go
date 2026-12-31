@@ -19,14 +19,22 @@ import (
 type Client struct {
 	baseURL string
 	apiKey  string
-	restart bool
+	restart *Restarter
 	http    *http.Client
 }
 
+// Restarter remembers which port the VPN was last restarted for. A connection
+// only needs restarting when Windscribe assigned another port, not when gluetun
+// lost the port because the VPN reconnected on its own.
+type Restarter struct {
+	Enabled bool
+	port    int
+}
+
 // New connects to the Gluetun control server at baseURL using apiKey,
-// verifying reachability and authentication up front. When restart is true,
-// the VPN connection is restarted whenever the forwarded port changes.
-func New(ctx context.Context, baseURL, apiKey string, restart bool) (*Client, error) {
+// verifying reachability and authentication up front. When restart is enabled,
+// the VPN connection is restarted once for every newly assigned port.
+func New(ctx context.Context, baseURL, apiKey string, restart *Restarter) (*Client, error) {
 	c := &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		apiKey:  apiKey,
@@ -48,15 +56,16 @@ func (c *Client) GetPort() (int, error) {
 	return c.getPort(context.Background())
 }
 
-// SetPort restarts the VPN connection when configured and then overrides
-// Gluetun's forwarded ports with just port. A failed restart is logged and
-// does not prevent the port from being updated.
+// SetPort restarts the VPN connection when needed and then overrides Gluetun's
+// forwarded ports with just port. An error is returned if the VPN could not be
+// restarted, so that the caller retries instead of leaving it stopped.
 func (c *Client) SetPort(port int) error {
-	if c.restart {
+	if c.restart.Enabled && c.restart.port != port {
 		log.Printf("Restarting gluetun VPN to apply port %d", port)
 		if err := c.restartVPN(context.Background()); err != nil {
-			log.Printf("Failed to restart gluetun VPN: %v", err)
+			return fmt.Errorf("restart vpn: %v", err)
 		}
+		c.restart.port = port
 	}
 
 	body, err := json.Marshal(map[string]any{"ports": []int{port}})
@@ -85,7 +94,12 @@ func (c *Client) restartVPN(ctx context.Context) error {
 			time.Sleep(time.Second)
 		}
 	}
-	return c.waitTunnelUp(ctx, 60*time.Second)
+	// The VPN is running again and gluetun keeps trying to connect by itself,
+	// so a slow connection must not lead to another restart.
+	if err := c.waitTunnelUp(ctx, 60*time.Second); err != nil {
+		log.Printf("Gluetun is slow to reconnect: %v", err)
+	}
+	return nil
 }
 
 // waitTunnelUp polls the public IP, which gluetun clears on disconnect and
